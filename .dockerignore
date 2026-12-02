@@ -1,0 +1,13 @@
+.git
+bin
+coverage*
+*.prof
+*.test
+artifacts
+.github
+.env
+.env.*
+kubeconfig*
+configs/local*.yaml
+__pycache__
+*.pyc

@@ -1,0 +1,36 @@
+kubeconfig: ""
+http:
+  listenAddress: ":8080"
+leaderElection:
+  enabled: true
+  namespace: kube-system
+  name: kube-state-logger
+  leaseDuration: 30s
+  renewDeadline: 20s
+  retryPeriod: 5s
+node:
+  emitInitialSnapshots: false
+  workers: 4
+  fields: ["/spec", "/metadata/labels", "/metadata/annotations", "/status/conditions", "/status/addresses", "/status/capacity", "/status/allocatable", "/status/nodeInfo"]
+  cels: []
+  inputQueue: {maxRecords: 2048, maxBytes: 67108864}
+  outputQueue: {maxRecords: 4096, maxBytes: 33554432}
+  baselineMaxBytes: 1073741824
+event:
+  emitInitialEvents: false
+  workers: 4
+  namespaces: []
+  fieldSelector: ""
+  cels: []
+  inputQueue: {maxRecords: 8192, maxBytes: 67108864}
+  outputQueue: {maxRecords: 8192, maxBytes: 33554432}
+  cache: {maxEntries: 100000, maxBytes: 67108864}
+cel:
+  maxExpressionBytes: 16384
+output:
+  format: json
+  maxRecordBytes: 262144
+  nodeWeight: 4
+  eventWeight: 1
+  internalMaxPending: 128
+  internalRatePerSecond: 10
