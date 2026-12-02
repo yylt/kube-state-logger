@@ -1,0 +1,121 @@
+# Create the kube-state-logger ConfigMap from configs/default.yaml first.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kube-state-logger
+  namespace: kube-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kube-state-logger
+rules:
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [list, watch]
+  - apiGroups: [events.k8s.io]
+    resources: [events]
+    verbs: [list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kube-state-logger
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kube-state-logger
+subjects:
+  - kind: ServiceAccount
+    name: kube-state-logger
+    namespace: kube-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: kube-state-logger-lease
+  namespace: kube-system
+rules:
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [get, create, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: kube-state-logger-lease
+  namespace: kube-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: kube-state-logger-lease
+subjects:
+  - kind: ServiceAccount
+    name: kube-state-logger
+    namespace: kube-system
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kube-state-logger
+  namespace: kube-system
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: kube-state-logger}
+  template:
+    metadata:
+      labels: {app: kube-state-logger}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+    spec:
+      serviceAccountName: kube-state-logger
+      terminationGracePeriodSeconds: 45
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: logger
+          image: kube-state-logger:local
+          imagePullPolicy: IfNotPresent
+          args: ["-config", "/etc/kube-state-logger/config.yaml"]
+          env:
+            - name: POD_UID
+              valueFrom:
+                fieldRef: {fieldPath: metadata.uid}
+            - name: GOMEMLIMIT
+              value: 3GiB
+          ports:
+            - {name: http, containerPort: 8080}
+          resources:
+            requests: {cpu: "1", memory: 1Gi}
+            limits: {cpu: "4", memory: 4Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /livez, port: http}
+            periodSeconds: 10
+          volumeMounts:
+            - {name: config, mountPath: /etc/kube-state-logger, readOnly: true}
+      volumes:
+        - name: config
+          configMap:
+            name: kube-state-logger
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kube-state-logger
+  namespace: kube-system
+spec:
+  selector: {app: kube-state-logger}
+  ports:
+    - {name: http, port: 8080, targetPort: http}
