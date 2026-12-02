@@ -32,7 +32,13 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build and push through Make
-        env:
-          IMAGE: ${{ steps.image.outputs.name }}
-        run: make image && make image-push
+      - uses: docker/setup-buildx-action@v3
+      - name: Build and push multi-platform image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          provenance: false
+          sbom: false
+          tags: ${{ steps.image.outputs.name }}
