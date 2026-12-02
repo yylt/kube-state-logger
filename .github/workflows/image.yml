@@ -16,7 +16,7 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Choose image name and immutable tag
         id: image
         env:
@@ -27,7 +27,7 @@ jobs:
           tag="sha-${GITHUB_SHA}"
           if [[ "$REF_TYPE" == tag ]]; then tag="$REF_NAME"; fi
           echo "name=ghcr.io/${REPOSITORY,,}:$tag" >> "$GITHUB_OUTPUT"
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
