@@ -1,4 +1,47 @@
-# Create the kube-state-logger ConfigMap from configs/default.yaml first.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kube-state-logger
+  namespace: kube-system
+data:
+  config.yaml: |
+    kubeconfig: ""
+    http:
+      listenAddress: ":8080"
+    leaderElection:
+      enabled: false
+      namespace: kube-system
+      name: kube-state-logger
+      leaseDuration: 30s
+      renewDeadline: 20s
+      retryPeriod: 5s
+    node:
+      emitInitialSnapshots: false
+      workers: 4
+      fields: ["/spec", "/metadata/labels", "/metadata/annotations", "/status/conditions", "/status/addresses", "/status/capacity", "/status/allocatable", "/status/nodeInfo"]
+      cels: []
+      inputQueue: {maxRecords: 2048, maxBytes: 67108864}
+      outputQueue: {maxRecords: 4096, maxBytes: 33554432}
+      baselineMaxBytes: 1073741824
+    event:
+      emitInitialEvents: false
+      workers: 4
+      namespaces: []
+      cels: 
+      - 'event.type != "Normal"'
+      inputQueue: {maxRecords: 8192, maxBytes: 67108864}
+      outputQueue: {maxRecords: 8192, maxBytes: 33554432}
+      cache: {maxEntries: 100000, maxBytes: 67108864}
+    cel:
+      maxExpressionBytes: 16384
+    output:
+      format: txt
+      maxRecordBytes: 262144
+      nodeWeight: 4
+      eventWeight: 1
+      internalMaxPending: 128
+      internalRatePerSecond: 10
+---
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -16,6 +59,9 @@ rules:
   - apiGroups: [events.k8s.io]
     resources: [events]
     verbs: [list, watch]
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [get, create, update]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -30,37 +76,13 @@ subjects:
     name: kube-state-logger
     namespace: kube-system
 ---
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: kube-state-logger-lease
-  namespace: kube-system
-rules:
-  - apiGroups: [coordination.k8s.io]
-    resources: [leases]
-    verbs: [get, create, update]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: kube-state-logger-lease
-  namespace: kube-system
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: kube-state-logger-lease
-subjects:
-  - kind: ServiceAccount
-    name: kube-state-logger
-    namespace: kube-system
----
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: kube-state-logger
   namespace: kube-system
 spec:
-  replicas: 2
+  replicas: 1
   selector:
     matchLabels: {app: kube-state-logger}
   template:
@@ -78,8 +100,8 @@ spec:
         runAsGroup: 65532
         seccompProfile: {type: RuntimeDefault}
       containers:
-        - name: logger
-          image: kube-state-logger:local
+        - name: kube-state-logger
+          image: ghcr.io/yylt/kube-state-logger:latest
           imagePullPolicy: IfNotPresent
           args: ["-config", "/etc/kube-state-logger/config.yaml"]
           env:
@@ -91,7 +113,7 @@ spec:
           ports:
             - {name: http, containerPort: 8080}
           resources:
-            requests: {cpu: "1", memory: 1Gi}
+            requests: {cpu: 100m, memory: 100M}
             limits: {cpu: "4", memory: 4Gi}
           securityContext:
             allowPrivilegeEscalation: false
