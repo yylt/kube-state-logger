@@ -24,13 +24,44 @@ def baseline(rows):
     return {r.get("flow") for r in rows if r.get("kind") == "internal.baseline_ready"} >= {"node", "event"}
 
 
+def render(source, image, config):
+    # kubectl create can print separate JSON documents or a List.
+    items = []
+    source = source.strip()
+    while source:
+        obj, end = json.JSONDecoder().raw_decode(source)
+        items.extend(obj.get("items", [obj]))
+        source = source[end:].lstrip()
+    for item in items:
+        if item["kind"] == "ConfigMap" and item["metadata"]["name"] == "kube-state-logger":
+            item["data"]["config.yaml"] = config
+        if item["kind"] == "Deployment":
+            item["spec"]["replicas"] = 2
+            container = item["spec"]["template"]["spec"]["containers"][0]
+            container["image"] = image
+            container["imagePullPolicy"] = "Never"
+            container["resources"] = {"requests": {"cpu": "50m", "memory": "64Mi"}, "limits": {"memory": "512Mi"}}
+    return {"apiVersion": "v1", "kind": "List", "items": items}
+
+
 def self_test():
     mixed = 'I1202 stderr baseline_ready event delta 7\n{"kind":"diagnostic","message":"internal.baseline_ready"}\n'
     assert not baseline(list(records(mixed)))
     good = '\n'.join(json.dumps({"kind": "internal.baseline_ready", "flow": f}) for f in ("node", "event"))
     assert baseline(list(records(mixed + good)))
     assert list(records('{"kind":"event","count":10,"delta":7}\n'))[0]["delta"] == 7
-    print("e2e JSON parser self-test passed")
+    config = (Path(__file__).resolve().parents[2] / "configs/default.yaml").read_text()
+    cm = {"kind": "ConfigMap", "metadata": {"name": "kube-state-logger"}, "data": {"config.yaml": "leaderElection:\n  enabled: false\n"}}
+    deployment = {"kind": "Deployment", "spec": {"replicas": 1, "template": {"spec": {"containers": [{"name": "kube-state-logger"}]}}}}
+    for source in (json.dumps(cm) + "\n" + json.dumps(deployment), json.dumps({"items": [cm, deployment]})):
+        rendered = render(source, "test:e2e", config)
+        actual_cm, actual_deployment = rendered["items"]
+        assert actual_cm["data"]["config.yaml"] == config
+        assert actual_deployment["spec"]["replicas"] == 2
+        container = actual_deployment["spec"]["template"]["spec"]["containers"][0]
+        assert container["image"] == "test:e2e" and container["imagePullPolicy"] == "Never"
+        assert container["name"] == "kube-state-logger"
+    print("e2e JSON parser and manifest renderer self-tests passed")
 
 
 def main():
@@ -68,7 +99,7 @@ def main():
         return get("pods", "-n", "kube-system", "-l", "app=kube-state-logger")["items"]
 
     def logs(pod):
-        text = kubectl("logs", "-n", "kube-system", pod, "-c", "logger")
+        text = kubectl("logs", "-n", "kube-system", pod, "-c", "kube-state-logger")
         (artifacts / (pod + ".log")).write_text(text)
         return list(records(text))
 
@@ -154,5 +185,7 @@ def main():
 if __name__ == "__main__":
     if sys.argv[1:] == ["--self-test"]:
         self_test()
+    elif sys.argv[1:2] == ["--render"]:
+        json.dump(render(Path(sys.argv[2]).read_text(), sys.argv[3], Path(sys.argv[4]).read_text()), sys.stdout)
     else:
         main()

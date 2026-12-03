@@ -69,29 +69,11 @@ trap 'exit 143' TERM
 owned=true
 "$KIND" create cluster --name "$KIND_CLUSTER_NAME" --image "$KIND_NODE_IMAGE" --kubeconfig "$KUBECONFIG" --wait 180s >"$RUN_ARTIFACTS/create.log" 2>&1
 "$KIND" load docker-image --name "$KIND_CLUSTER_NAME" "$IMAGE" >"$RUN_ARTIFACTS/load.log" 2>&1
-k -n kube-system create configmap kube-state-logger --from-file="config.yaml=$ROOT/configs/default.yaml" -o yaml --dry-run=client | k apply -f -
-# Render only the test deployment: retain production RBAC/probes/config, lower
-# requests to fit two replicas on a single kind node, and disable image pulls.
+# Retain production RBAC/probes, but use the default test configuration (Lease
+# election, JSON output, no Event filter) instead of the deployment's ConfigMap.
+# Lower requests to fit two replicas on one kind node and disable image pulls.
 k create --dry-run=client -f "$ROOT/deploy/kubernetes.yaml" -o json >"$RUN_ARTIFACTS/deployment-source.json"
-python3 - "$RUN_ARTIFACTS/deployment-source.json" "$IMAGE" >"$RUN_ARTIFACTS/deployment.json" <<'PY'
-import json, sys
-# kubectl create prints one JSON document per YAML resource, not a List.
-source = open(sys.argv[1]).read().strip()
-items = []
-while source:
-    obj, end = json.JSONDecoder().raw_decode(source)
-    items.extend(obj.get('items', [obj]))
-    source = source[end:].lstrip()
-manifest = {'apiVersion': 'v1', 'kind': 'List', 'items': items}
-for item in items:
-    if item['kind'] == 'Deployment':
-        item['spec']['replicas'] = 2
-        container = item['spec']['template']['spec']['containers'][0]
-        container['image'] = sys.argv[2]
-        container['imagePullPolicy'] = 'Never'
-        container['resources'] = {'requests': {'cpu': '50m', 'memory': '64Mi'}, 'limits': {'memory': '512Mi'}}
-json.dump(manifest, sys.stdout)
-PY
+python3 "$ROOT/test/e2e/check.py" --render "$RUN_ARTIFACTS/deployment-source.json" "$IMAGE" "$ROOT/configs/default.yaml" >"$RUN_ARTIFACTS/deployment.json"
 k apply -f "$RUN_ARTIFACTS/deployment.json"
 k -n kube-system rollout status deployment/kube-state-logger --timeout=180s
 python3 "$ROOT/test/e2e/check.py"
